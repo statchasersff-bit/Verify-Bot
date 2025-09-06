@@ -1,0 +1,76 @@
+Goal: Update the Verify panel embed for my Discord bot to be more visually appealing and clarify that users must put both their Sleeper username AND the code in their Sleeper team name (format: Username – CODE). Keep the existing Verify → modal → code → Check Now flow. Only change the panel content/styling.
+
+Implementation details:
+
+In the function that posts the verify panel (e.g., postVerifyEmbed), replace the embed with:
+
+Color: a bold accent (e.g., 0x00AEEF)
+
+Title: “✅ Verify your StatChasers access”
+
+Description: use the formatted, emoji-styled instructions below.
+
+Fields:
+
+“How to format your team name” → shows YourUsername – CODE with an example.
+
+“You’ll receive” → Tier + Format roles bullets.
+
+“Troubleshooting” → quick tips (refresh cache, correct league, timing).
+
+Footer: “Season 2025 • Sleeper read-only verification”
+
+(Optional) Add a small thumbnail emoji/icon if desired.
+
+Keep the existing Verify button and Check Now flow exactly as is.
+
+Do not change role logic or modal fields—only the embed content.
+
+Embed description + fields to use (exact text below):
+
+Use the code snippet I’m pasting next.
+
+Drop-in code (replace just the embed block)
+
+Find your panel code (likely in postVerifyEmbed) and replace the embed creation with this:
+
+const embed = new EmbedBuilder()
+  .setColor(0x00AEEF)
+  .setTitle('✅ Verify your StatChasers access')
+  .setDescription([
+    '1️⃣ Click **Verify** and enter your **Sleeper username**.',
+    '2️⃣ We’ll give you a **one-time code**.',
+    '3️⃣ On Sleeper, open **any StatChasers league** → **League Settings → Team Name**.',
+    '4️⃣ Change your team name to include **your username AND the code**, then press **Check Now** here.',
+    '',
+    '⚠️ **You must include BOTH your Sleeper username and the code** in the team name, not just the code.',
+  ].join('\n'))
+  .addFields(
+    {
+      name: '🧾 How to format your team name',
+      value: [
+        'Use this pattern:',
+        '**`YourUsername – CODE`**',
+        'Example: **`Makitrain – F1B83715`**',
+      ].join('\n'),
+    },
+    {
+      name: '🎯 You’ll receive',
+      value: [
+        '• A **Tier Role** based on how many StatChasers leagues you’re in',
+        '• **Format Roles**: Redraft, Redraft BB, Dynasty, Dynasty BB',
+      ].join('\n'),
+    },
+    {
+      name: '🛠️ Troubleshooting',
+      value: [
+        '• Make sure you edited **Team Name** inside a **StatChasers league**',
+        '• After updating your name, click **Check Now**',
+        '• If it still fails, run **/refresh_cache** then try again',
+      ].join('\n'),
+    },
+  )
+  .setFooter({ text: 'Season 2025 • Sleeper read-only verification' });
+
+
+(Keep your existing buttons/rows below it, e.g., the Verify button and later the Check Now button in the ephemeral flow.)

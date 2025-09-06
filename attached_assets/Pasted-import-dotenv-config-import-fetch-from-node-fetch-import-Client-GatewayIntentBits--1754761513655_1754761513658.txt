@@ -1,0 +1,522 @@
+import 'dotenv/config';
+import fetch from 'node-fetch';
+import {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  Routes,
+  REST,
+  PermissionsBitField,
+  ChannelType,
+  EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+} from 'discord.js';
+
+// =====================
+// ENV + CONSTANTS
+// =====================
+const {
+  DISCORD_TOKEN,
+  GUILD_ID,
+  MOD_LOG_CHANNEL_ID,
+  SLEEPER_COMMISSIONERS, // comma-separated user_ids
+  SEASON = `${new Date().getFullYear()}`,
+  ROLE_TIER_1_5,
+  ROLE_TIER_6_25,
+  ROLE_TIER_26_50,
+  ROLE_TIER_51_99,
+  ROLE_TIER_100_PLUS,
+  ROLE_REDRAFT,
+  ROLE_REDRAFT_BB,
+  ROLE_DYNASTY,
+  ROLE_DYNASTY_BB,
+} = process.env;
+
+if (!DISCORD_TOKEN || !GUILD_ID || !SLEEPER_COMMISSIONERS) {
+  console.error('Missing required env vars. Check DISCORD_TOKEN, GUILD_ID, SLEEPER_COMMISSIONERS.');
+  process.exit(1);
+}
+
+const COMMISH_IDS = SLEEPER_COMMISSIONERS.split(',').map(s => s.trim()).filter(Boolean);
+
+// =====================
+// DISCORD CLIENT
+// =====================
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMembers
+  ],
+  partials: [Partials.GuildMember]
+});
+
+const rest = new REST({ version: '10' }).setToken(DISCORD_TOKEN);
+
+// =====================
+// SLEEPER HELPERS
+// =====================
+const sleeper = {
+  async getUserByUsername(username) {
+    const res = await fetch(`https://api.sleeper.app/v1/user/${encodeURIComponent(username)}`);
+    if (!res.ok) return null;
+    return res.json();
+  },
+  async getLeaguesForUser(userId, season) {
+    const res = await fetch(`https://api.sleeper.app/v1/user/${userId}/leagues/nfl/${season}`);
+    if (!res.ok) return [];
+    return res.json();
+  },
+  async getLeagueUsers(leagueId) {
+    const res = await fetch(`https://api.sleeper.app/v1/league/${leagueId}/users`);
+    if (!res.ok) return [];
+    return res.json();
+  },
+  async getLeagueRosters(leagueId) {
+    const res = await fetch(`https://api.sleeper.app/v1/league/${leagueId}/rosters`);
+    if (!res.ok) return [];
+    return res.json();
+  }
+};
+
+// =====================
+// CACHE STRUCTURE
+// =====================
+// cache.leagues: Map(league_id -> { league_id, name, tagFormat, users: [{user_id, username, display_name}], rosters: [...] })
+const cache = {
+  leagues: new Map(), // league_id -> leagueData
+  // Derived index: user_id -> [{ league_id, tagFormat }]
+  userIndex: new Map()
+};
+
+// Format tagging based on league name
+function inferTagFromName(name) {
+  if (!name) return 'REDRAFT';
+  const n = name.toLowerCase();
+  const hasDynasty = /\bdy(n|na|nast|nasty)?/i.test(n) || n.includes('dynasty') || /\bD\d+\b/.test(name); // supports your "StatChasers D9"
+  const hasBB = n.includes('bestball') || n.includes('best ball') || /\bbb\b/i.test(name) || n.includes('redraft bb') || n.includes('dynasty bb');
+  if (hasDynasty && hasBB) return 'DYNASTY_BB';
+  if (hasDynasty) return 'DYNASTY';
+  if (hasBB) return 'REDRAFT_BB';
+  // explicit bracket tags override
+  if (/\[DYNASTY BB\]/i.test(name)) return 'DYNASTY_BB';
+  if (/\[DYNASTY\](?!.*BB)/i.test(name)) return 'DYNASTY';
+  if (/\[REDRAFT BB\]/i.test(name)) return 'REDRAFT_BB';
+  if (/\[REDRAFT\](?!.*BB)/i.test(name)) return 'REDRAFT';
+  return 'REDRAFT';
+}
+
+function formatToRoles(tag) {
+  switch (tag) {
+    case 'REDRAFT_BB': return [ROLE_REDRAFT_BB];
+    case 'REDRAFT':    return [ROLE_REDRAFT];
+    case 'DYNASTY_BB': return [ROLE_DYNASTY_BB];
+    case 'DYNASTY':    return [ROLE_DYNASTY];
+    default: return [];
+  }
+}
+
+// Build derived user index after cache loaded
+function rebuildUserIndex() {
+  cache.userIndex.clear();
+  for (const [leagueId, lg] of cache.leagues.entries()) {
+    for (const u of (lg.users || [])) {
+      const arr = cache.userIndex.get(u.user_id) || [];
+      arr.push({ league_id: leagueId, tagFormat: lg.tagFormat });
+      cache.userIndex.set(u.user_id, arr);
+    }
+  }
+}
+
+// Fetch + cache everything for all commissioners
+async function refreshCache() {
+  const season = SEASON;
+  const tmpLeagues = new Map();
+
+  for (const commishId of COMMISH_IDS) {
+    const leagues = await sleeper.getLeaguesForUser(commishId, season);
+    for (const lg of leagues) {
+      // Avoid dupes if multiple commish accounts are in same league
+      if (tmpLeagues.has(lg.league_id)) continue;
+
+      const [users, rosters] = await Promise.all([
+        sleeper.getLeagueUsers(lg.league_id),
+        sleeper.getLeagueRosters(lg.league_id)
+      ]);
+
+      tmpLeagues.set(lg.league_id, {
+        league_id: lg.league_id,
+        name: lg.name || '',
+        tagFormat: inferTagFromName(lg.name || ''),
+        users: users.map(u => ({
+          user_id: u.user_id,
+          username: u.username,
+          display_name: u.display_name
+        })),
+        rosters // for ownership / team_name checks
+      });
+    }
+  }
+
+  cache.leagues = tmpLeagues;
+  rebuildUserIndex();
+  return cache.leagues.size;
+}
+
+// =====================
+// ROLE HELPERS
+// =====================
+const TIER_ROLES = [
+  { min: 100, id: ROLE_TIER_100_PLUS },
+  { min: 51,  id: ROLE_TIER_51_99 },
+  { min: 26,  id: ROLE_TIER_26_50 },
+  { min: 6,   id: ROLE_TIER_6_25 },
+  { min: 1,   id: ROLE_TIER_1_5 }
+];
+
+function pickTierRole(count) {
+  if (count >= 100) return ROLE_TIER_100_PLUS;
+  if (count >= 51)  return ROLE_TIER_51_99;
+  if (count >= 26)  return ROLE_TIER_26_50;
+  if (count >= 6)   return ROLE_TIER_6_25;
+  if (count >= 1)   return ROLE_TIER_1_5;
+  return null;
+}
+
+function allTierIds() {
+  return TIER_ROLES.map(t => t.id).filter(Boolean);
+}
+
+function allFormatIds() {
+  return [ROLE_REDRAFT, ROLE_REDRAFT_BB, ROLE_DYNASTY, ROLE_DYNASTY_BB].filter(Boolean);
+}
+
+async function assignRolesForUser(guild, discordUserId, userSleeperId) {
+  const member = await guild.members.fetch(discordUserId);
+
+  const leagues = cache.userIndex.get(userSleeperId) || [];
+  const count = leagues.length;
+
+  // Formats present
+  const formats = new Set(leagues.map(l => l.tagFormat));
+  const formatRoleIds = new Set();
+  for (const f of formats) {
+    for (const rid of formatToRoles(f)) {
+      if (rid) formatRoleIds.add(rid);
+    }
+  }
+
+  // Tier
+  const tierId = pickTierRole(count);
+
+  const toRemove = [...allTierIds(), ...allFormatIds()].filter(id => id && member.roles.cache.has(id));
+  const toAdd = [...formatRoleIds];
+  if (tierId) toAdd.push(tierId);
+
+  // Remove old, add new
+  if (toRemove.length) {
+    await member.roles.remove(toRemove).catch(() => {});
+  }
+  if (toAdd.length) {
+    await member.roles.add(toAdd).catch(() => {});
+  }
+
+  return { count, formats: [...formats] };
+}
+
+// =====================
+// VERIFY FLOW
+// =====================
+// We store per-Discord-user verification code + submitted Sleeper username
+const verifyState = new Map(); // discordUserId -> { code, sleeperUsername, createdAt }
+
+function makeCode(len = 6) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let s = '';
+  for (let i = 0; i < len; i++) s += chars[Math.floor(Math.random() * chars.length)];
+  return s;
+}
+
+function leagueUrl(id) {
+  return `https://sleeper.com/league/${id}`;
+}
+
+async function checkOwnershipByTeamName(sleeperUsername, code) {
+  const user = await sleeper.getUserByUsername(sleeperUsername);
+  if (!user) return { ok: false, reason: 'No Sleeper user found.' };
+
+  const userId = user.user_id;
+  const leagues = cache.userIndex.get(userId) || [];
+
+  // Search each league roster metadata.team_name for code
+  let verified = false;
+  const verifiedIn = [];
+  for (const entry of leagues) {
+    const lg = cache.leagues.get(entry.league_id);
+    if (!lg || !lg.rosters) continue;
+
+    const roster = lg.rosters.find(r => `${r.owner_id}` === `${userId}`);
+    // team_name can live in roster.metadata.team_name
+    const teamName = roster?.metadata?.team_name || '';
+    if (teamName && teamName.toUpperCase().includes(code.toUpperCase())) {
+      verified = true;
+      verifiedIn.push(entry.league_id);
+    }
+  }
+
+  return { ok: verified, userId, verifiedIn };
+}
+
+// =====================
+// COMMANDS + UI
+// =====================
+const CMDS = [
+  {
+    name: 'setup_verify',
+    description: 'Post the Verify embed + button in this channel (admin only)'
+  },
+  {
+    name: 'refresh_cache',
+    description: 'Refresh Sleeper league cache (admin only)'
+  },
+  {
+    name: 'rolesync',
+    description: 'Recompute roles for a member',
+    options: [
+      {
+        type: 6, // USER
+        name: 'member',
+        description: 'Member to sync',
+        required: true
+      },
+      {
+        type: 3, // STRING
+        name: 'sleeper_username',
+        description: 'Sleeper username (if known)',
+        required: true
+      }
+    ]
+  },
+  {
+    name: 'whois',
+    description: 'Show league count + formats for a member (ephemeral)',
+    options: [
+      {
+        type: 6,
+        name: 'member',
+        description: 'Member to look up',
+        required: true
+      },
+      {
+        type: 3,
+        name: 'sleeper_username',
+        description: 'Sleeper username',
+        required: true
+      }
+    ]
+  }
+];
+
+async function registerCommands() {
+  await rest.put(Routes.applicationGuildCommands(client.user.id, GUILD_ID), { body: CMDS });
+  console.log('Slash commands registered.');
+}
+
+// Buttons/Modal custom IDs
+const BTN_VERIFY = 'sc_verify_start';
+const BTN_CHECK = 'sc_verify_check';
+const MODAL_VERIFY = 'sc_modal_verify';
+const INPUT_SLEEPSER = 'sc_input_sleeper';
+
+// Post the verify embed
+async function postVerifyEmbed(channel) {
+  const embed = new EmbedBuilder()
+    .setTitle('Verify your StatChasers access')
+    .setDescription([
+      'Click **Verify** and enter your **Sleeper username**.',
+      'We will give you a **one-time code**. Temporarily add this code to your **team name** in any StatChasers league on Sleeper (League Settings → Team Name).',
+      'Then click **Check Now** to confirm ownership.',
+      '',
+      'We will assign your **tier role** (based on total leagues) and your **format roles** (Redraft, Redraft BB, Dynasty, Dynasty BB).'
+    ].join('\n'))
+    .setFooter({ text: `Season ${SEASON} • Sleeper read-only verification` });
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId(BTN_VERIFY).setLabel('Verify').setStyle(ButtonStyle.Primary)
+  );
+
+  await channel.send({ embeds: [embed], components: [row] });
+}
+
+client.once('ready', async () => {
+  console.log(`Logged in as ${client.user.tag}`);
+  await registerCommands();
+
+  // Initial cache
+  try {
+    const n = await refreshCache();
+    console.log(`Cache loaded: ${n} leagues.`);
+  } catch (e) {
+    console.error('Initial cache load failed:', e);
+  }
+
+  // Auto refresh every 6 hours
+  setInterval(async () => {
+    try {
+      const n = await refreshCache();
+      console.log(`Auto-refreshed cache: ${n} leagues.`);
+    } catch (e) {
+      console.error('Auto refresh failed:', e);
+    }
+  }, 6 * 60 * 60 * 1000);
+});
+
+client.on('interactionCreate', async (itx) => {
+  if (itx.isChatInputCommand()) {
+    const { commandName } = itx;
+
+    if (commandName === 'setup_verify') {
+      // Admin-only check
+      if (!itx.memberPermissions.has(PermissionsBitField.Flags.ManageGuild)) {
+        return itx.reply({ content: 'You need Manage Server to use this.', ephemeral: true });
+      }
+      await itx.deferReply({ ephemeral: true });
+      await postVerifyEmbed(itx.channel);
+      await itx.editReply('Posted verify panel.');
+    }
+
+    if (commandName === 'refresh_cache') {
+      if (!itx.memberPermissions.has(PermissionsBitField.Flags.ManageGuild)) {
+        return itx.reply({ content: 'You need Manage Server to use this.', ephemeral: true });
+      }
+      await itx.deferReply({ ephemeral: true });
+      const n = await refreshCache();
+      await itx.editReply(`Refreshed cache. Tracking **${n}** leagues.`);
+    }
+
+    if (commandName === 'rolesync') {
+      if (!itx.memberPermissions.has(PermissionsBitField.Flags.ManageRoles)) {
+        return itx.reply({ content: 'You need Manage Roles to use this.', ephemeral: true });
+      }
+      await itx.deferReply({ ephemeral: true });
+
+      const target = itx.options.getUser('member', true);
+      const sleeperUsername = itx.options.getString('sleeper_username', true);
+
+      const user = await sleeper.getUserByUsername(sleeperUsername);
+      if (!user) return itx.editReply('Could not find that Sleeper username.');
+
+      const res = await assignRolesForUser(itx.guild, target.id, user.user_id);
+      await itx.editReply(`Synced roles for ${target}. Leagues: **${res.count}**. Formats: **${res.formats.join(', ') || 'None'}**.`);
+    }
+
+    if (commandName === 'whois') {
+      await itx.deferReply({ ephemeral: true });
+      const target = itx.options.getUser('member', true);
+      const sleeperUsername = itx.options.getString('sleeper_username', true);
+
+      const user = await sleeper.getUserByUsername(sleeperUsername);
+      if (!user) return itx.editReply('Could not find that Sleeper username.');
+
+      const leagues = cache.userIndex.get(user.user_id) || [];
+      const count = leagues.length;
+      const formats = [...new Set(leagues.map(l => l.tagFormat))];
+
+      await itx.editReply(`**${target.tag}**\nSleeper: **${sleeperUsername}**\nLeagues: **${count}**\nFormats: **${formats.join(', ') || 'None'}**`);
+    }
+  }
+
+  // Button: start verify
+  if (itx.isButton() && itx.customId === BTN_VERIFY) {
+    const modal = new ModalBuilder()
+      .setCustomId(MODAL_VERIFY)
+      .setTitle('StatChasers Verification');
+
+    const sleeperField = new TextInputBuilder()
+      .setCustomId(INPUT_SLEEPSER)
+      .setLabel('Your Sleeper username')
+      .setStyle(TextInputStyle.Short)
+      .setRequired(true);
+
+    const row1 = new ActionRowBuilder().addComponents(sleeperField);
+    modal.addComponents(row1);
+    return itx.showModal(modal);
+  }
+
+  // Modal submit
+  if (itx.isModalSubmit() && itx.customId === MODAL_VERIFY) {
+    const sleeperUsername = itx.fields.getTextInputValue(INPUT_SLEEPSER).trim();
+    const code = makeCode(6);
+    verifyState.set(itx.user.id, { code, sleeperUsername, createdAt: Date.now() });
+
+    const checkRow = new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(BTN_CHECK).setLabel('Check Now').setStyle(ButtonStyle.Success)
+    );
+
+    const instructions = [
+      `Thanks! Your one-time code is **${code}**.`,
+      '',
+      `1) Open any StatChasers league you’re in on Sleeper.`,
+      `2) Go to **Team Settings → Team Name** and temporarily add **${code}** to it.`,
+      `3) Click **Check Now** here within 10 minutes.`,
+      '',
+      `We’ll confirm ownership, count your leagues, and assign your tier + format roles automatically.`
+    ].join('\n');
+
+    return itx.reply({ content: instructions, components: [checkRow], ephemeral: true });
+  }
+
+  // Button: check now
+  if (itx.isButton() && itx.customId === BTN_CHECK) {
+    const state = verifyState.get(itx.user.id);
+    if (!state) {
+      return itx.reply({ content: 'No active verification session. Click **Verify** again.', ephemeral: true });
+    }
+    const { code, sleeperUsername, createdAt } = state;
+    if (Date.now() - createdAt > 10 * 60 * 1000) {
+      verifyState.delete(itx.user.id);
+      return itx.reply({ content: 'Verification timed out. Please click **Verify** again.', ephemeral: true });
+    }
+
+    await itx.deferReply({ ephemeral: true });
+
+    // Check via roster team_name
+    const check = await checkOwnershipByTeamName(sleeperUsername, code);
+    if (!check.ok) {
+      return itx.editReply('I did not find the code on your Sleeper **team name** yet. Make sure you saved it, then click **Check Now** again.');
+    }
+
+    // Assign roles
+    const res = await assignRolesForUser(itx.guild, itx.user.id, check.userId);
+
+    verifyState.delete(itx.user.id);
+
+    // Log
+    try {
+      const logCh = await client.channels.fetch(MOD_LOG_CHANNEL_ID);
+      if (logCh && logCh.type === ChannelType.GuildText) {
+        await logCh.send(
+          `✅ **Verified**: <@${itx.user.id}> | Sleeper: **${sleeperUsername}** | Leagues: **${res.count}** | Formats: **${res.formats.join(', ') || 'None'}**`
+        );
+      }
+    } catch {}
+
+    const leagueLinks = (cache.userIndex.get(check.userId) || [])
+      .slice(0, 5) // avoid huge replies
+      .map(x => `<${leagueUrl(x.league_id)}>`)
+      .join('\n');
+
+    await itx.editReply([
+      `✅ Verified **${sleeperUsername}**`,
+      `Leagues found: **${res.count}**`,
+      `Formats: **${res.formats.join(', ') || 'None'}**`,
+      leagueLinks ? '\nRecent leagues:\n' + leagueLinks : ''
+    ].join('\n'));
+  }
+});
+
+client.login(DISCORD_TOKEN);

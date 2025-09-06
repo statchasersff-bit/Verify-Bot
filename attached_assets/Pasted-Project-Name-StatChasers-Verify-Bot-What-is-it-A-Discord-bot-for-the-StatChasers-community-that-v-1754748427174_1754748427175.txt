@@ -1,0 +1,118 @@
+Project Name: StatChasers‑Verify‑Bot
+
+What is it?
+A Discord bot for the StatChasers community that verifies members via their Sleeper account (no spreadsheets), counts how many StatChasers leagues they’re in, and auto‑assigns Discord tier and format roles.
+
+Problem it solves
+New users join Discord but we need to 1) confirm they actually play in StatChasers leagues and 2) give them the right access/roles. Manual checks are slow and error‑prone. This bot automates verification and role assignment by reading Sleeper league data.
+
+Core features
+
+Verify flow in #verify-here:
+
+User clicks Verify → enters their Sleeper username → bot gives a one‑time code.
+
+User temporarily adds the code to their Sleeper team name (ownership proof).
+
+Bot checks Sleeper rosters, confirms the code, and verifies the user.
+
+Role assignment:
+
+Tier roles by league count:
+
+1–5 = Intern Scout
+
+6–25 = Position Coach
+
+26–50 = Coordinator (OC/DC)
+
+51–99 = General Manager
+
+100+ = Commissioner of Chaos
+
+Format roles based on the user’s leagues:
+
+Redraft Player, Redraft BB Player, Dynasty Player, Dynasty BB Player
+
+Commands (slash):
+
+/setup_verify — posts the verify panel in the channel
+
+/refresh_cache — refresh Sleeper data now
+
+/rolesync @user sleeper_username — recompute roles for a member
+
+/whois @user sleeper_username — show count + formats (ephemeral)
+
+Auto‑refresh cache every 6 hours so new leagues/members get picked up.
+
+Integrations & data sources
+
+Sleeper public API (read‑only):
+
+/v1/user/{username} → resolve user_id
+
+/v1/user/{user_id}/leagues/nfl/{season} → leagues
+
+/v1/league/{league_id}/users and /rosters → members + team names
+
+Discord via discord.js v14 for slash commands, modals, and role management.
+
+Architecture / approach
+
+Node.js app using discord.js, node-fetch, dotenv.
+
+In‑memory cache:
+
+Map of league_id → { name, users, rosters, inferredFormat }
+
+Derived index user_id → [ {league_id, format}, … ]
+
+Format inference from league name tags:
+
+[REDRAFT], [REDRAFT BB], [DYNASTY], [DYNASTY BB]
+
+(Fallback heuristics: words like “dynasty”, “bb/bestball”.)
+
+Env‑driven config for role IDs, guild/channel IDs, and commissioner Sleeper IDs.
+
+Security & privacy
+
+Uses ephemeral Discord replies for user submissions and results.
+
+Only reads public Sleeper data; does not store sensitive info beyond runtime cache.
+
+Requires Discord privileged intents for members to assign roles.
+
+Acceptance criteria
+
+Users can verify in under 2 minutes and receive correct roles.
+
+/refresh_cache updates the cache without restarting.
+
+Tier role is exclusive (old tier removed before new one added).
+
+Format roles reflect the union of all leagues the user is in.
+
+Actions are logged to a private #mod-log channel.
+
+Environment variables (Replit Secrets)
+
+DISCORD_TOKEN, GUILD_ID, MOD_LOG_CHANNEL_ID
+
+SLEEPER_COMMISSIONERS (comma‑separated Sleeper user_ids; e.g., 1126320389791096832)
+
+SEASON (defaults to current year)
+
+Role IDs:
+
+ROLE_TIER_1_5, ROLE_TIER_6_25, ROLE_TIER_26_50, ROLE_TIER_51_99, ROLE_TIER_100_PLUS
+
+ROLE_REDRAFT, ROLE_REDRAFT_BB, ROLE_DYNASTY, ROLE_DYNASTY_BB
+
+Non‑goals (for now)
+
+No LeagueSafe API integration (not needed for verification).
+
+No database persistence (cache refresh covers our needs).
+

@@ -1,0 +1,131 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: hsl(0 0% 100%);
+  --foreground: hsl(210 25% 7.8431%);
+  --card: hsl(180 6.6667% 97.0588%);
+  --card-foreground: hsl(210 25% 7.8431%);
+  --popover: hsl(0 0% 100%);
+  --popover-foreground: hsl(210 25% 7.8431%);
+  --primary: hsl(220 100% 68.2353%);
+  --primary-foreground: hsl(0 0% 100%);
+  --secondary: hsl(210 25% 7.8431%);
+  --secondary-foreground: hsl(0 0% 100%);
+  --muted: hsl(240 1.9608% 90%);
+  --muted-foreground: hsl(210 25% 7.8431%);
+  --accent: hsl(211.5789 51.3514% 92.7451%);
+  --accent-foreground: hsl(220 100% 68.2353%);
+  --destructive: hsl(356.3033 90.5579% 54.3137%);
+  --destructive-foreground: hsl(0 0% 100%);
+  --border: hsl(201.4286 30.4348% 90.9804%);
+  --input: hsl(200 23.0769% 97.4510%);
+  --ring: hsl(220 100% 68.2353%);
+  --discord-bg: hsl(220 6.8966% 18.8235%);
+  --discord-surface: hsl(223 6.6667% 20.3922%);
+  --discord-blurple: hsl(227 56.3107% 61.1765%);
+  --discord-blurple-dark: hsl(235 85.6000% 64.3137%);
+  --discord-text: hsl(0 0% 100%);
+  --discord-text-muted: hsl(218 5.1546% 73.3333%);
+  --discord-success: hsl(139 46.8085% 49.0196%);
+  --discord-warning: hsl(38 91.8605% 54.9020%);
+  --discord-error: hsl(359 82.6087% 59.4118%);
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-serif: Georgia, serif;
+  --font-mono: Menlo, monospace;
+  --radius: 0.5rem;
+}
+
+.dark {
+  --background: hsl(220 6.8966% 18.8235%);
+  --foreground: hsl(0 0% 100%);
+  --card: hsl(223 6.6667% 20.3922%);
+  --card-foreground: hsl(0 0% 100%);
+  --popover: hsl(220 6.8966% 18.8235%);
+  --popover-foreground: hsl(0 0% 100%);
+  --primary: hsl(227 56.3107% 61.1765%);
+  --primary-foreground: hsl(0 0% 100%);
+  --secondary: hsl(218 11.0000% 65.0000%);
+  --secondary-foreground: hsl(220 6.8966% 18.8235%);
+  --muted: hsl(0 0% 9.4118%);
+  --muted-foreground: hsl(218 5.1546% 73.3333%);
+  --accent: hsl(235 85.6000% 64.3137%);
+  --accent-foreground: hsl(0 0% 100%);
+  --destructive: hsl(359 82.6087% 59.4118%);
+  --destructive-foreground: hsl(0 0% 100%);
+  --border: hsl(217 8.7719% 33.7255%);
+  --input: hsl(217 8.7719% 33.7255%);
+  --ring: hsl(227 56.3107% 61.1765%);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply font-sans antialiased bg-background text-foreground;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Discord theme colors */
+.bg-discord-bg {
+  background-color: var(--discord-bg);
+}
+
+.bg-discord-surface {
+  background-color: var(--discord-surface);
+}
+
+.bg-discord-blurple {
+  background-color: var(--discord-blurple);
+}
+
+.bg-discord-blurple-dark {
+  background-color: var(--discord-blurple-dark);
+}
+
+.text-discord-text {
+  color: var(--discord-text);
+}
+
+.text-discord-text-muted {
+  color: var(--discord-text-muted);
+}
+
+.text-discord-success {
+  color: var(--discord-success);
+}
+
+.text-discord-warning {
+  color: var(--discord-warning);
+}
+
+.text-discord-error {
+  color: var(--discord-error);
+}
+
+.border-discord-border {
+  border-color: hsl(217 8.7719% 33.7255%);
+}
+
+.hover\:bg-discord-blurple-dark:hover {
+  background-color: var(--discord-blurple-dark);
+}
+
+/* Animation utilities */
+.animate-pulse {
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: .5;
+  }
+}

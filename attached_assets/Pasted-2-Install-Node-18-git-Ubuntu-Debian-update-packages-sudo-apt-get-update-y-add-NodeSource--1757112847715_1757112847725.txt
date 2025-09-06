@@ -1,0 +1,114 @@
+2) Install Node 18 + git (Ubuntu/Debian)
+# update packages
+sudo apt-get update -y
+
+# add NodeSource for Node 18
+curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+
+# install node and git
+sudo apt-get install -y nodejs git
+
+# (optional) build tools, sometimes helpful for native deps
+sudo apt-get install -y build-essential
+
+# verify
+node -v
+npm -v
+git --version
+
+3) Pull your bot and install deps
+# go to a home directory
+cd /home/ubuntu
+
+# clone your repo (HTTPS example)
+git clone https://github.com/yourname/your-repo.git
+cd your-repo
+
+# install exact, lockfile-pinned deps
+npm ci
+
+
+Private repo? Use an SSH clone URL and make sure your VM has the right GitHub deploy key, or use a PAT for HTTPS.
+
+4) Set environment variables (secrets)
+Option A) Use a .env file + dotenv (recommended)
+
+Add dotenv to your project if not already:
+
+npm i dotenv
+
+
+At the very top of your entry file (e.g., src/index.js), add:
+
+require('dotenv').config();
+
+
+Create the .env file on the server:
+
+cat > .env << 'EOF'
+DISCORD_TOKEN=your_discord_token_here
+TZ=America/New_York
+FANTASYNERDS_API_KEY=optional_key_if_you_use_it
+VERIFIED_ROLE_ID=optional_role_id_for_auction_bids
+HOME_CHANNEL_ID=optional_channel_id_for_cleanups
+EOF
+
+
+Never commit .env to git: keep it only on the server.
+
+Option B) PM2 ecosystem env (no dotenv)
+
+Create an ecosystem file (see Step 5) and put env vars there instead.
+
+5) Keep it alive with PM2 (auto-restart on boot)
+
+Install PM2 globally:
+
+sudo npm i -g pm2
+
+Option 1: Start directly
+pm2 start src/index.js --name roster-ranger
+pm2 status
+pm2 logs roster-ranger
+
+Option 2 (cleaner): Use an ecosystem file
+cat > ecosystem.config.js << 'EOF'
+module.exports = {
+  apps: [{
+    name: "roster-ranger",
+    script: "src/index.js",
+    env: {
+      NODE_ENV: "production",
+      DISCORD_TOKEN: "your_discord_token_here",
+      TZ: "America/New_York",
+      // FANTASYNERDS_API_KEY: "",
+      // VERIFIED_ROLE_ID: "",
+      // HOME_CHANNEL_ID: ""
+    }
+  }]
+}
+EOF
+
+pm2 start ecosystem.config.js
+
+Save the PM2 process list & enable startup on reboot
+pm2 save
+# PM2 will print a command—run it exactly as shown. If it doesn't, use:
+sudo env PATH=$PATH:/usr/bin pm2 startup systemd -u ubuntu --hp /home/ubuntu
+
+# after startup is set up, you can reboot to test:
+# sudo reboot
+
+6) Useful PM2 commands
+pm2 status                 # see process health
+pm2 logs roster-ranger     # live logs
+pm2 restart roster-ranger  # reload after code/env changes
+pm2 stop roster-ranger     # stop the app
+pm2 delete roster-ranger   # remove from PM2
+pm2 save                   # persist current process list
+
+7) Update flow (pull latest code)
+cd /home/ubuntu/your-repo
+git pull
+npm ci
+pm2 restart roster-ranger

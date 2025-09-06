@@ -1,0 +1,62 @@
+Add automatic Unverified/Verified role management:
+
+Config (env vars):
+
+GUILD_ID = primary server ID
+
+UNVERIFIED_ROLE_ID = role to give on join
+
+VERIFIED_ROLE_IDS = comma-separated list of roles that count as “verified” (any one qualifies)
+
+VERIFY_CHANNEL_ID = #verify-here channel (for links in messages)
+
+Behavior:
+
+On member join (on_member_join):
+
+If the member is not a bot, add UNVERIFIED_ROLE_ID.
+
+DM a short welcome with steps to verify and a link to <#VERIFY_CHANNEL_ID>. If DMs closed, ignore silently.
+
+Auto-reconcile loop (every 15 min, plus once on startup):
+
+For each member:
+
+If they have any role in VERIFIED_ROLE_IDS → remove UNVERIFIED_ROLE_ID (if present).
+
+If they have none of VERIFIED_ROLE_IDS → ensure UNVERIFIED_ROLE_ID is present.
+
+Skip bots and members the bot cannot manage (higher role).
+
+Slash commands (admin-only):
+
+/access set_unverified_role <@role> → updates UNVERIFIED_ROLE_ID in a small config.json.
+
+/access add_verified_role <@role> and /access remove_verified_role <@role> → maintain VERIFIED_ROLE_IDS in config.json.
+
+/access audit_unverified [dry_run:true|false] → scans now; if dry_run=true, return counts only; else apply fixes and return a summary: added X Unverified, removed Y Unverified.
+
+/access force_verify <@user> → remove Unverified and add the first role in VERIFIED_ROLE_IDS.
+
+Safety & UX:
+
+All admin commands check the invoker’s Manage Roles permission.
+
+Handle missing permissions/role hierarchy with clear messages.
+
+Log actions (adds/removes) to console; optionally post a one-line summary to a #bot-audit channel if set.
+
+Intents & perms: enable Server Members Intent and ensure the bot has Manage Roles. Fail gracefully if not.
+Acceptance:
+
+New members automatically get Unverified + DM instructions.
+
+Members who verify (receive any role in VERIFIED_ROLE_IDS) automatically lose Unverified within 15 min or immediately after /access audit_unverified.
+
+Admins can adjust roles via the three /access commands.
+
+DM copy you can use
+
+“Welcome to StatChasers! You’ve been given the Unverified role.
+To unlock leagues, bots, and voice hubs, please verify in <#VERIFY_CHANNEL_ID>.
+If you need help, reply here and a mod will assist.”
